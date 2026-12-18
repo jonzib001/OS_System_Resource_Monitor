@@ -2,7 +2,7 @@
 
 CS311 Operating Systems · C11 · Ubuntu Linux
 
-**Phase 5.** Run `./resource_monitor` for a live dashboard. Press **Ctrl+C**
+Run `./resource_monitor` for a live dashboard. Press **Ctrl+C**
 to exit. Each update shows four resource bars, the visible process count, a
 ranked process table, active alerts and event log status.
 In WSL these are the Linux environment's readings.
@@ -13,7 +13,17 @@ The root filesystem is the Ubuntu volume. Windows C: is mounted separately.
 Use Ubuntu with GCC, GNU Make and the C development headers. Git is used for
 version control. The optional strace tool shows system calls. On a new
 Ubuntu installation, an administrator can install missing tools with
-`sudo apt update` followed by `sudo apt install build-essential git strace`.
+`sudo apt update` followed by `sudo apt install build-essential git python3 procps strace`.
+Python 3 drives the integration tests. The live verification script uses
+procps and strace. Only the optional controlled workload uses stress-ng.
+
+For a new checkout with private repository access, run these commands in Ubuntu.
+Skip this step if you already have the project open.
+
+```bash
+git clone https://github.com/jonzib001/OS_System_Resource_Monitor.git
+cd OS_System_Resource_Monitor
+```
 
 On this Windows setup, open PowerShell in the project folder and run
 `wsl -d Ubuntu-24.04`. If already in Ubuntu in your Windows home directory
@@ -237,13 +247,57 @@ the separately approved one-worker CPU warning and recovery demonstration.
 See the
 [acceptance checks](tests/test_results.md) and [progress tracker](PROJECT_PROGRESS.md).
 
-## Planned phases
+## Architecture and repository layout
 
-Phase 6 covers final validation, system-call evidence, the report, demo and viva.
+The single loop in `src/main.c` waits between snapshots. Collectors read Linux
+counters. The process module ranks tasks, the alert module tracks sustained
+usage independently for each resource, and the dashboard renders the results.
+Only severity changes generate log entries. See the [architecture](docs/architecture.png)
+and [control flow](docs/flowchart.png).
 
-Each phase ends with tests, documentation and student review before the next
-phase begins. Optional enhancements need separate approval. See the
-[master roadmap](ROADMAP.md) for acceptance criteria.
+| Location | Contents |
+|---|---|
+| Makefile, src/, include/ | Build targets, C implementation and public headers |
+| config/thresholds.conf, logs/ | Default rules and local runtime events |
+| tests/ | C suites, terminal tests, live verification and results |
+| docs/ | Design, report, screenshots and presentation notes |
+| build/, resource_monitor | Generated objects, tests and executable |
+
+## Verify on Linux
+
+Run as an ordinary user after building. The script uses a temporary directory
+and prints live process names. Review the output before sharing it.
+
+```bash
+make test && make integration
+bash tests/verify_linux.sh
+trace=$(mktemp)
+strace -o "$trace" -s 0 -e trace=openat,read,close,getdents64,statfs,sysinfo,pselect6,rt_sigaction ./resource_monitor --samples 2 --plain
+grep -E '/proc/stat|/proc/meminfo|pselect6|statfs|sysinfo' "$trace"
+```
+
+An `open` call in C can appear as `openat` in the trace. Linux directory scans
+use `getdents64`. The timeout in `pselect6` shows where the monitor sleeps.
+Short-lived or unreadable processes can be missed. Table rows can scroll
+on small terminals. High usage and a leading process are clues to investigate,
+not proof of a cause. Measurements describe WSL and its selected filesystem.
+
+## Phase 6 review materials
+
+Jazib Shahid, Faseeh Ansary and Hamza Ali are the project team.
+See the [PDF report](docs/Project_Report.pdf), [editable source](docs/Project_Report.md),
+[dashboard](docs/screenshots/dashboard.png), [screenshot commands](docs/screenshot_guide.md), [demo](docs/demo_script.md),
+[viva questions](docs/viva_notes.md) and [test evidence](tests/test_results.md#phase-6-test-evidence).
+The [tracker](PROJECT_PROGRESS.md) records publication and submission status.
+
+To regenerate the diagrams and PDF after editing the Markdown, run these
+commands from the root in a Python environment with pip. The exporter uses
+the report's fixed layout and page separators. Inspect every page after edits.
+
+```bash
+python3 -m pip install reportlab pypdfium2 pillow
+python3 docs/export_report.py
+```
 
 ## Proposed registration description
 
