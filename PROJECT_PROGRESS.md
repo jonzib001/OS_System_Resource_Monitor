@@ -7,12 +7,13 @@
 | 3. Process monitoring | COMPLETE | [T08–T12](tests/test_results.md#phase-3-test-evidence) |
 | 4. Persistent alerts | COMPLETE | [T13–T19](tests/test_results.md#phase-4-test-evidence) |
 | 5. Dashboard and integration | COMPLETE | [Dashboard tests](tests/test_results.md#phase-5-test-evidence) |
-| 6. Testing, report, demo and submission | NOT STARTED | — |
+| 6. Testing, report, demo and submission | PARTIALLY COMPLETE | [WSL results](tests/test_results.md#phase-6-test-evidence) and [published report](docs/Project_Report.pdf). Instructor access and submission pending |
 | 7. Optional enhancements | NOT STARTED | Requires separate approval |
 
 ## Current task
 
-Stopped at Phase 5 for student review. Ubuntu WSL is the confirmed development target.
+Phase 6 published to private main. Awaiting final course confirmations and submission.
+Ubuntu WSL is the confirmed development target.
 No Hyper-V verification is required for this setup.
 
 ## Git baseline — 2026-12-19
@@ -266,9 +267,73 @@ git log -1 --oneline --grep="feat: integrate live dashboard and graceful shutdow
 git status --short --branch
 ```
 
+## Phase 6 — Final testing, report, GitHub, demo and viva · 2026-12-19
+
+**Status — PARTIALLY COMPLETE**
+
+- **Goal and work** — Validate the C monitor in Ubuntu WSL, reproduce it
+  from GitHub and prepare a report and presentation with real evidence.
+  The program and default settings required no changes.
+- **Files** — Updated README.md, .gitattributes, tests/test_results.md and
+  this tracker. Added tests/verify_linux.sh, docs/Project_Report.md and
+  its PDF, docs/export_report.py, architecture.png and flowchart.png in
+  docs/, eight terminal captures in docs/screenshots/, the
+  [demo](docs/demo_script.md) and [viva notes](docs/viva_notes.md).
+- **OS concepts and operation** — Linux maintains CPU counters. Subtracting
+  consecutive readings gives activity over an interval. The program waits
+  with pselect, samples procfs, matches PID and start time, ranks processes
+  and counts consecutive high readings. Only severity changes create events.
+  Signals request a clean exit. No new kernel syscall was introduced.
+- **Reproduce** — In Ubuntu from the project root run
+  `make clean && make && make test && make integration`,
+  `bash tests/verify_linux.sh` and `./resource_monitor --samples 3 --plain`.
+  The [evidence](tests/test_results.md#phase-6-test-evidence) gives the
+  sanitizer, clone, trace and separately approved workload commands.
+- **Results** — Eight C suites, terminal integration, sanitizer, Linux
+  comparisons, failure paths and clean clone passed. The live script initially
+  masked the config directory. Renaming its fixture fixed the harness.
+  One 15 s worker on four CPUs produced a 23.93% warning and 2.52% recovery
+  with a temporary 10% warning. Two events were saved. All 17 revised PDF pages
+  rendered and were inspected. The technical demo was rehearsed in WSL.
+- **Limitations and pending tests** — Comparisons use nearby time windows.
+  Disabled swap and critical pressure used fixtures. Short overhead checks
+  cannot exclude slow leaks. T26 passed on a fresh clone at a8e7bdf.
+  T27 awaits instructor access and delivery. Rehearse the spoken demo.
+- **Git** — Started clean at cb530ce on main tracking origin/main. The
+  private remote clone matched. Source, headers, Makefile, config, tests
+  and README were tracked. No generated executable or runtime log was tracked.
+  After approval, pushed 972a7ec (tests and captures) and a8e7bdf (report and guides).
+  The cloned PDF and eight screenshots matched local SHA-256 hashes.
+- **Viva** — Explain why a process near 100% can use about 25% of four CPUs,
+  why an isolated spike creates no log, and how an open call can appear
+  as openat in strace. A leading process is a possible contributor.
+- **Next** — Resolve the review items below before submission. Phase 7
+  remains optional and requires separate approval after the core exit gate.
+
+### Instructor requirement review
+
+Checked against the supplied CS311 Project Instructions, Fall 2025.
+The cover follows the supplied design reference. The contents page is numbered 1.
+See the [capture guide](docs/screenshot_guide.md) for Figures 4 through 11.
+Printed page 15 shows the separate student WSL session without a CPU worker.
+
+| Requirement | Evidence or outstanding action |
+|---|---|
+| At most three members | Three supplied names and IDs on the cover |
+| Unique project and selection sheet | Confirm title availability and team registration |
+| Scope and dates | Confirm existing Linux interfaces are accepted. Reconfirm selection, submission and viva dates |
+| Title and introduction | Cover and printed page 2. Miss Safia Baloch confirmed. Semester pending |
+| Unique feature | Page 7 explains persistence, process context and recovery. Pages 9–10 show a live example |
+| Call and flow diagrams | Pages 3–4 plus observed kernel calls on page 8 |
+| Execution commands | Pages 13–14 and README |
+| Code and report together | [OS_System_Resource_Monitor](https://github.com/jonzib001/OS_System_Resource_Monitor) contains the program, 17-page PDF and eight screenshots |
+| Delivery and viva | Confirm instructor access and submission procedure, submit link and attend viva |
+
 ## Student and instructor confirmations
 
-- [ ] Confirm team members (three maximum) and register the unique title.
+- [x] Three team members and IDs supplied.
+- [ ] Instructor confirmed as Miss Safia Baloch. Confirm semester and actual contributions.
+- [ ] Confirm registration of the unique title and team.
 - [ ] Confirm existing Linux interfaces meet the instructor's requirements.
 - [ ] Confirm current dates. The Fall 2025 handout dates are unverified for this semester.
 - [ ] Verify instructor access and submit the GitHub link when ready.

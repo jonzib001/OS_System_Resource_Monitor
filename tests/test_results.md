@@ -484,8 +484,8 @@ successfully. This was a test setup error.
 | T23 | Wait between readings and check resource stability | Ten observations below, no busy loop observed | Pass |
 | T24 | Run unprivileged and tolerate failures | UID 1000, unreadable destinations and missing filesystem handled. No process termination feature | Pass |
 | T25 | Observe kernel requests | Paths, descriptors, sleep and real event writes below | Pass |
-| T26 | Fresh private clone builds, runs and rebuilds | Published code passed eight suites and three samples. Repeat after publication of Phase 6 | Pass for cb530ce |
-| T27 | Open report, inspect diagrams and confirm access | Local PDF opened, text extracted and 17 revised pages inspected. GitHub link annotations verified on cover, run instructions and references. Private clone worked for current account. Report publication and instructor access unconfirmed | Partial |
+| T26 | Fresh private clone builds, runs and rebuilds | Eight suites, three samples and clean rebuild passed on cb530ce and a8e7bdf | Pass |
+| T27 | Open report, inspect diagrams and confirm access | Local PDF opened, text extracted and 17 revised pages inspected. GitHub link annotations verified on cover, run instructions and references. Private clone worked for current account. Published report verified. Instructor access unconfirmed | Partial |
 
 ### Live reference window
 
@@ -588,6 +588,8 @@ git status --short --branch
 ```
 
 All three frame numbers appeared. The checkout remained clean on main.
-This verifies the published program and config. The local Phase 6 materials
-are excluded from that result. Recheck the published PDF, script and
-instructor access after review. No submission has been made by the assistant.
+Repeated the clone procedure after publication at a8e7bdf. The PDF and all
+eight screenshots matched their local SHA-256 hashes. In WSL, bash -n
+tests/verify_linux.sh passed, all eight C suites passed, the monitor printed
+three samples and a clean rebuild succeeded. The clone remained clean.
+Instructor access and submission still require confirmation.
