@@ -1,0 +1,15 @@
+/build/
+/resource_monitor
+*.o
+*.d
+*.log
+/logs/*
+!/logs/.gitkeep
+/config/*.local.conf
+.env
+.env.*
+!.env.example
+*.swp
+*~
+.vscode/
+/Project Instructions.pdf
