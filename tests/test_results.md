@@ -439,3 +439,155 @@ and exit codes. Its file-redirection check uses an anonymous temporary file.
 
 Phase 5 has no outstanding acceptance cases. Final submission validation
 and demonstration on the student's chosen terminal remain in Phase 6.
+
+## Phase 6 test evidence
+
+19 December 2026, PKT (UTC+05). Ubuntu 24.04.1 WSL2, Linux
+6.18.58.1-microsoft-standard-WSL2 x86_64, four logical CPUs, UID 1000.
+GCC 13.3, Make 4.3, strace 6.8. Source at cb530ce. No C changes in Phase 6.
+The following commands ran from the project root. The Bash checks use
+temporary files and do not start a workload.
+
+```bash
+make -s clean && make -s && make -s test
+make integration
+d=$(mktemp -d)
+gcc -Iinclude -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Wpedantic -g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie src/*.c -o "$d/monitor"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$d/monitor" --samples 3 --plain --sort memory >/dev/null
+bash tests/verify_linux.sh
+```
+
+Clean build without warnings. All eight C suites and the terminal harness
+passed. The three-update sanitizer run completed without diagnostics.
+The first live script run stopped before the overhead check because its
+temporary file named `config` obstructed the default config directory.
+Renamed the temporary file to `demo.conf` and repeated the whole script
+successfully. This was a test setup error.
+
+### Acceptance record
+
+| ID | Expected behavior and method | Observation | Status |
+|---|---|---|---|
+| T01–02 | CPU fixtures count guest once and reject invalid intervals | Correct delta, first sample unavailable, zero change, regression and malformed cases handled | Pass |
+| T03 | Compare two timed readings with top | Low activity in all three windows, calculations below | Pass |
+| T04–05 | Check memory fixtures and compare free, suppress disabled swap | RAM within rounding, zero used swap live. Nonzero and disabled cases exercised with fixtures | Pass |
+| T06–07 | Check reserved blocks, invalid path and uptime | df ratio matched, missing path unavailable, uptime within a second | Pass |
+| T08–11 | Parse tricky names, calculate CPU/RSS and rank across churn | Fixtures covered parentheses, PID reuse, unavailable rates, ties and short lists. A live child disappeared after waitpid without breaking the scan | Pass |
+| T12 | Compare visible tasks with ps and top | Same five RSS leaders in order and matching sleeping PID 1 | Pass |
+| T13–15 | Require consecutive qualifying values independently | Equality, spikes, direct critical, escalation, downgrade, gaps, recovery, disabled swap and duplicate tests passed | Pass |
+| T16 | Apply precedence and reject bad settings | Config suite passed. ram_warning=oops exited 1 | Pass |
+| T17 | Append timestamped transitions or report write errors | Two distinct resource entries, partial/interrupted write tests passed. Denied and missing log directories each showed errors on both frames without stopping | Pass |
+| T18–19 | Warn once under load then recover once | Update 8 at 23.93%, update 19 at 2.52%, two lines total | Pass |
+| T20 | Refresh, sort, show unavailable values and omit escapes in plain mode | Dashboard tests and pseudo-terminal checks passed including redirected output, no color and TERM=dumb | Pass |
+| T21 | Respect sample limits and interval. Reject invalid options | Three 1 s CPU and memory frames took 3.01 s per run. Two 2 s CPU frames took 4.01 s. Seven invalid invocations exited 1 | Pass |
+| T22 | Interrupt promptly and preserve terminal settings | Five SIGINT exits took 11.7, 18.0, 2.7, 28.3 and 4.2 ms. SIGTERM took 7.4 ms. Terminal unchanged | Pass |
+| T23 | Wait between readings and check resource stability | Ten observations below, no busy loop observed | Pass |
+| T24 | Run unprivileged and tolerate failures | UID 1000, unreadable destinations and missing filesystem handled. No process termination feature | Pass |
+| T25 | Observe kernel requests | Paths, descriptors, sleep and real event writes below | Pass |
+| T26 | Fresh private clone builds, runs and rebuilds | Published code passed eight suites and three samples. Repeat after publication of Phase 6 | Pass for cb530ce |
+| T27 | Open report, inspect diagrams and confirm access | Local PDF opened, text extracted and 17 revised pages inspected. GitHub link annotations verified on cover, run instructions and references. Private clone worked for current account. Report publication and instructor access unconfirmed | Partial |
+
+### Live reference window
+
+At 02:31:58–59 the script ran `top -b -d 1 -n 2` alongside one
+`--sort memory --samples 1 --plain` update. Reference commands run in
+sequence see slightly different instants. Values below are observations,
+not fixed expected output for a later run.
+
+- CPU read 0.00%. The second top sample had 98.9% idle and 0.0% I/O
+  wait, about 1.1% busy. The wider /proc/stat window gained 408 ticks
+  including 403 idle and zero extra I/O wait. Thus 100 × 5 / 408 = 1.23%.
+  Even one tick matters on an almost idle machine.
+- RAM read 481.9 of 7880.5 MiB (6.12%). `free -m` gave 482 used and
+  7398 available of 7880. A subsequent /proc/meminfo read gave 8069680
+  total and 7575876 available in KiB. Both tools showed 0 of 2048 MiB
+  swap in use. Swap was enabled throughout.
+- Root usage was 2.43 GiB with 235.68 GiB available. `df -B1 /` gave
+  2610028544 used and 253056778240 available bytes. Dividing used by
+  their sum yields 1.02%. df rounds up to 2%. `df -h /` showed 2.5G and 236G.
+- Uptime was 5403 s against 5402.30 s in /proc/uptime. The kernel
+  interface returns whole seconds. The script also ran `uptime`.
+- Of 38 readable PIDs, the five RSS leaders matched
+  `ps -eo pid,comm,stat,rss --sort=-rss` in order and state.
+  Monitor MiB were 22.32, 20.31, 15.72, 12.57 and 12.25 versus
+  23280, 21108, 16596, 13196 and 13104 KiB in ps. RSS estimates
+  vary by kernel field and scan time. PID 1 was sleeping at 0% in
+  both the monitor and top. ps CPU is generally a lifetime average.
+- Ten ps observations 0.8 s apart during ten updates found state S+,
+  rounded CPU 0.0% and five descriptors each. RSS rose from 2800 to
+  2876 then stayed at 2884 KiB for eight observations. A separate
+  integration run consumed 0.0112 CPU seconds in 3.02 elapsed seconds,
+  about 0.37% of one core. This short check cannot establish long-term stability.
+
+### Observed calls
+
+The [script](verify_linux.sh) contains the exact strace filter and temporary
+configuration. With persistence 1 and RAM, disk and swap warnings at 0.01%,
+RAM and disk each warned once across two updates. Zero swap use stayed
+normal. Selected trace lines are abbreviated. The descriptors are reused.
+
+```text
+openat(AT_FDCWD, "/proc/stat", O_RDONLY) = 3
+read(3, "cpu  6602 6 7245 ...", 1048575) = 1269
+read(3, "", 1047306) = 0
+close(3) = 0
+pselect6(0, NULL, NULL, NULL, {tv_sec=1, tv_nsec=0}, {sigmask=[], sigsetsize=8}) = 0 (Timeout)
+openat(AT_FDCWD, "/proc/1/stat", O_RDONLY) = 4
+openat(AT_FDCWD, "/proc/meminfo", O_RDONLY) = 3
+openat(AT_FDCWD, "events", O_WRONLY|O_CREAT|O_APPEND|O_NONBLOCK|O_NOFOLLOW, 0600) = 3
+write(3, "2026-12-19T02:32:04+0500 | RAM | NORMAL->WARNING ...", 165) = 165
+```
+
+The disk write returned all 171 bytes. Directory enumeration via readdir
+produced getdents64. Other observed calls included statfs for statvfs,
+sysinfo for uptime and rt_sigaction for SIGINT and SIGTERM. A time query
+can use the vDSO without a visible system call. See the separate
+[test and trace capture](../docs/screenshots/checks.png).
+
+### Approved one-worker demonstration
+
+The following reproduces the sampling sequence with the screenshot
+polling omitted. Run only with permission on a development machine.
+The default configuration was untouched. No memory or disk stress was used.
+
+```bash
+exe=$PWD/resource_monitor
+d=$(mktemp -d)
+(
+  cd "$d" || exit 1
+  printf 'cpu_warning=10\nlog_path=events.log\n' > demo.conf
+  "$exe" --config demo.conf --samples 23 &
+  app=$!
+  sleep 2.5
+  stress-ng --cpu 1 --timeout 15s >worker 2>&1
+  wait "$app"
+  cat events.log
+)
+```
+
+Xvfb hosted an isolated 82×24 XTerm. xwd captured only that window
+and the images were converted to PNG. [Update 2](../docs/screenshots/dashboard.png)
+showed 0.50%. At [update 8](../docs/screenshots/warning.png) the fifth high
+sample triggered a warning at 02:32:38. The worker led with 101.87% on
+a one-core scale. The worker finished in 15.02 s. [Update 19](../docs/screenshots/recovery.png)
+recorded recovery at 02:32:49. The [event record](../docs/screenshots/events.png)
+had exactly two lines. The 10% warning was temporary. The default is 80%.
+
+### Reproducibility and delivery
+
+Windows Git cloned private main into a new temporary directory using
+`git clone --quiet --branch main --single-branch https://github.com/jonzib001/OS_System_Resource_Monitor.git`
+with a fresh destination argument. HEAD was cb530ce043e9297630d6337ece6ca712b2d21799.
+In Ubuntu WSL inside that checkout the following completed successfully.
+
+```bash
+make -s && make -s test
+./resource_monitor --samples 3 --plain | grep "Sample "
+make -s clean && make -s
+git status --short --branch
+```
+
+All three frame numbers appeared. The checkout remained clean on main.
+This verifies the published program and config. The local Phase 6 materials
+are excluded from that result. Recheck the published PDF, script and
+instructor access after review. No submission has been made by the assistant.
