@@ -1,155 +1,96 @@
-#include "alerts.h"
 #include "cpu.h"
-#include "disk.h"
-#include "memory.h"
-#include "process.h"
+#include "dashboard.h"
 #include "system_info.h"
 #include <errno.h>
-#include <string.h>
-#include <time.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
-
+#include <string.h>
+#include <sys/select.h>
 #include <unistd.h>
 
-static bool wait_interval(unsigned interval)
+static volatile sig_atomic_t stopping;
+
+static void request_stop(int signal_number)
 {
-    struct timespec delay = {.tv_sec = interval};
-    while (nanosleep(&delay, &delay) < 0) {
-        if (errno != EINTR) {
-            perror("nanosleep");
-            return false;
-        }
-    }
-    return true;
+    (void)signal_number;
+    stopping = 1;
 }
 
-static void print_top(const Process **top, size_t count, ProcessOrder order)
+static bool install_handlers(void)
 {
-    printf("\nTop %zu by %s\n", count, order == BY_CPU ? "CPU" : "resident memory");
-    puts("     PID  NAME                 STATE      CPU%    RSS MiB     RAM%");
-    for (size_t i = 0; i < count; ++i) {
-        const Process *p = top[i];
-        printf("%8d  %-20.20s   %c ", p->pid, p->name, p->state);
-        if (p->cpu_valid)
-            printf("%10.1f", p->cpu_percent);
-        else
-            printf("%10s", "N/A");
-        if (p->rss_valid)
-            printf("%11.2f", p->rss_bytes / 1048576.0);
-        else
-            printf("%11s", "N/A");
-        if (p->ram_valid)
-            printf("%9.2f\n", p->ram_percent);
-        else
-            printf("%9s\n", "N/A");
-    }
+    /* Restart interrupted terminal writes. pselect still wakes on a signal. */
+    struct sigaction action = {.sa_handler = request_stop, .sa_flags = SA_RESTART};
+    return sigemptyset(&action.sa_mask) == 0 &&
+           sigaction(SIGINT, &action, NULL) == 0 &&
+           sigaction(SIGTERM, &action, NULL) == 0;
 }
 
-static void print_memory(const char *label, Capacity value, const char *remaining)
+static bool wait_interval(unsigned seconds)
 {
-    printf("%-20s", label);
-    if (!value.valid)
-        puts("N/A");
-    else if (!value.total_kib)
-        puts("Disabled / N/A");
-    else
-        printf("%.1f%%  %.1f / %.1f MiB used, %.1f MiB %s\n",
-               value.percent, value.used_kib / 1024.0, value.total_kib / 1024.0,
-               value.available_kib / 1024.0, remaining);
-}
+    /* Block stop signals between checking the flag and entering the wait.
+       pselect atomically restores the old mask while the process sleeps. */
+    sigset_t blocked, original;
+    if (sigemptyset(&blocked) || sigaddset(&blocked, SIGINT) ||
+        sigaddset(&blocked, SIGTERM) || sigprocmask(SIG_BLOCK, &blocked, &original))
+        return false;
 
-static void report_alerts(const Config *cfg, AlertState states[], const Reading samples[])
-{
-    printf("\nAlerts (persistence: %u consecutive samples)\n", cfg->persistence);
-    for (int r = 0; r < RESOURCE_COUNT; ++r) {
-        AlertState *state = &states[r];
-        Severity old = state->level;
-        Reading sample = samples[r];
-        bool changed = update_alert(state, sample, cfg->limits[r], cfg->persistence);
-        printf("  %-5s ", resource_name[r]);
-        if (!state->verified && state->level == NORMAL) {
-            puts("N/A");
-            continue;
-        }
-        if (changed)
-            printf("%s -> ", level_name[old]);
-        printf("%s", level_name[state->level]);
-        if (!state->verified)
-            printf(" (unverified)");
-        else if (state->level != NORMAL) {
-            const Process *p = sample.leader;
-            if (r == CPU || r == RAM) {
-                if (p && (r == CPU ? p->cpu_valid : p->ram_valid))
-                    printf("  Possible contributor: %s (PID %d, %.2f%%)", p->name, p->pid,
-                           r == CPU ? p->cpu_percent : p->ram_percent);
-                else
-                    printf("  Possible contributor unavailable");
-            }
-        } else if (state->warning_run)
-            printf(" (high %u/%u)", state->warning_run, cfg->persistence);
-        putchar('\n');
-        if (changed && !log_event(cfg, r, old, state->level, sample))
-            fprintf(stderr, "Log error for %s (%s): %s\n",
-                    resource_name[r], cfg->log_path, strerror(errno));
-    }
-}
-
-static bool display_sample(const Config *cfg, AlertState states[], CpuUsage cpu,
-                           Memory memory, const ProcessSnapshot *current)
-{
-    const Process *by_cpu[MAX_TOP], *by_ram[MAX_TOP];
-    size_t ncpu = top_processes(current, BY_CPU, by_cpu, cfg->top_count);
-    size_t nram = top_processes(current, BY_RSS, by_ram, cfg->top_count);
-    Disk root = read_disk(cfg->filesystem);
-    uint64_t seconds;
-    char uptime[40];
-    bool have_uptime = read_uptime(&seconds) &&
-                       format_uptime(seconds, uptime, sizeof uptime);
-
-    puts("System Resource Monitor");
-    if (cpu.valid)
-        printf("CPU (%u s interval)  %.1f%%\n", cfg->interval, cpu.percent);
-    else
-        puts("CPU                 N/A");
-    print_memory("RAM", memory.ram, "available");
-    print_memory("Swap", memory.swap, "free");
-    if (root.valid) {
-        const double gib = 1073741824.0;
-        printf("Filesystem %s        %.2f%%  %.3f / %.3f GiB used, %.3f GiB available\n",
-               cfg->filesystem, root.percent, root.used_bytes / gib, root.total_bytes / gib,
-               root.available_bytes / gib);
-    } else {
-        printf("Filesystem %s        N/A\n", cfg->filesystem);
-    }
-    printf("Uptime              %s\n", have_uptime ? uptime : "N/A");
-    if (current->valid) {
-        printf("Visible PIDs        %zu (readable records)\n", current->count);
-        if (current->count) {
-            puts("Process CPU: 100% = one logical CPU");
-            print_top(by_cpu, ncpu, BY_CPU);
-            print_top(by_ram, nram, BY_RSS);
-        }
-    } else {
-        puts("Visible PIDs        N/A (scan failed)");
-    }
-
-    Reading samples[RESOURCE_COUNT] = {
-        [CPU] = {.valid=cpu.valid, .percent=cpu.percent, .leader=ncpu ? by_cpu[0] : NULL},
-        [RAM] = {.valid=memory.ram.valid, .percent=memory.ram.percent,
-                 .leader=nram ? by_ram[0] : NULL},
-        [DISK] = {.valid=root.valid, .percent=root.percent,
-                  .used=root.used_bytes, .other=root.available_bytes},
-        [SWAP] = {.valid=memory.swap.valid && memory.swap.total_kib != 0,
-                  .percent=memory.swap.percent, .used=memory.swap.used_kib,
-                  .other=memory.swap.total_kib}
-    };
-    report_alerts(cfg, states, samples);
-    if (fflush(stdout) == EOF || ferror(stdout)) {
-        perror("resource_monitor: standard output");
+    struct timespec delay = {.tv_sec = seconds};
+    int result = stopping ? 0 : pselect(0, NULL, NULL, NULL, &delay, &original);
+    int error = errno;
+    if (sigprocmask(SIG_SETMASK, &original, NULL))
+        return false;
+    if (result < 0 && !(error == EINTR && stopping)) {
+        errno = error;
         return false;
     }
     return true;
+}
+
+static void collect_sample(Dashboard *view, const Config *cfg, CpuUsage cpu,
+                           const ProcessSnapshot *current)
+{
+    view->scan_valid = current->valid;
+    view->visible = current->count;
+    ProcessOrder order = cfg->sort_memory ? BY_RSS : BY_CPU;
+    view->count = top_processes(current, order, view->rows, cfg->top_count);
+    /* The other ranking only needs its leader for alerts. */
+    const Process *other = NULL;
+    top_processes(current, cfg->sort_memory ? BY_CPU : BY_RSS, &other, 1);
+    const Process *first = view->count ? view->rows[0] : NULL;
+
+    uint64_t seconds;
+    if (!read_uptime(&seconds) || !format_uptime(seconds, view->uptime, sizeof view->uptime))
+        strcpy(view->uptime, "N/A");
+    view->disk = read_disk(cfg->filesystem);
+    Capacity ram = view->memory.ram, swap = view->memory.swap;
+    view->readings[CPU] = (Reading){.valid=cpu.valid, .percent=cpu.percent,
+                                   .leader=cfg->sort_memory ? other : first};
+    view->readings[RAM] = (Reading){.valid=ram.valid, .percent=ram.percent,
+                                   .leader=cfg->sort_memory ? first : other};
+    view->readings[DISK] = (Reading){.valid=view->disk.valid, .percent=view->disk.percent,
+                                    .used=view->disk.used_bytes, .other=view->disk.available_bytes};
+    view->readings[SWAP] = (Reading){.valid=swap.valid && swap.total_kib != 0,
+                                    .percent=swap.percent, .used=swap.used_kib,
+                                    .other=swap.total_kib};
+}
+
+static void evaluate_alerts(Dashboard *view, const Config *cfg)
+{
+    for (int r = 0; r < RESOURCE_COUNT; ++r) {
+        AlertState *state = &view->alerts[r];
+        view->before[r] = state->level;
+        if (!update_alert(state, view->readings[r], cfg->limits[r], cfg->persistence))
+            continue;
+        if (log_event(cfg, r, view->before[r], state->level, view->readings[r])) {
+            ++view->logged;
+        } else {
+            /* Keep evidence of missed events visible across redraws. */
+            view->log_error = errno;
+            fprintf(stderr, "Log error for %s (%s): %s\n",
+                    resource_name[r], cfg->log_path, strerror(view->log_error));
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -165,31 +106,59 @@ int main(int argc, char **argv)
         fprintf(stderr, "Configuration error: %s\n", error);
         return EXIT_FAILURE;
     }
+    if (!install_handlers()) {
+        perror("signal setup");
+        return EXIT_FAILURE;
+    }
 
-    AlertState states[RESOURCE_COUNT] = {0};
+    Display mode = display_mode(&cfg);
+    if (mode.live) {
+        /* Flush one frame together instead of issuing a write for each row. */
+        static char frame_buffer[16384];
+        if (setvbuf(stdout, frame_buffer, _IOFBF, sizeof frame_buffer) != 0) {
+            fputs("Cannot buffer terminal output\n", stderr);
+            return EXIT_FAILURE;
+        }
+        puts("System Resource Monitor | Warming up CPU and process counters...");
+        if (fflush(stdout) || ferror(stdout))
+            return EXIT_FAILURE;
+    }
+    Dashboard view = {0};
     ProcessSnapshot previous = scan_processes();
     CpuSnapshot first = read_cpu();
     long ticks = sysconf(_SC_CLK_TCK);
     int status = EXIT_SUCCESS;
-    for (unsigned i = 1; i <= cfg.samples; ++i) {
+    while (!stopping && (!cfg.samples || view.number < cfg.samples)) {
         if (!wait_interval(cfg.interval)) {
+            perror("wait for sample");
             status = EXIT_FAILURE;
             break;
         }
+        if (stopping)
+            break;
+
         CpuSnapshot second = read_cpu();
         ProcessSnapshot current = scan_processes();
-        Memory memory = read_memory();
+        view.memory = read_memory();
         measure_processes(&current, &previous, ticks,
-                          memory.ram.valid ? memory.ram.total_kib : 0);
+                          view.memory.ram.valid ? view.memory.ram.total_kib : 0);
         free_snapshot(&previous);
         previous = current;
-        printf("\nSample %u/%u\n", i, cfg.samples);
-        if (!display_sample(&cfg, states, cpu_usage(&first, &second), memory, &current)) {
+        ++view.number;
+        collect_sample(&view, &cfg, cpu_usage(&first, &second), &previous);
+        first = second;
+        evaluate_alerts(&view, &cfg);
+        if (!render_dashboard(mode, &cfg, &view)) {
+            perror("resource_monitor: standard output");
             status = EXIT_FAILURE;
             break;
         }
-        first = second;
     }
     free_snapshot(&previous);
+    /* The renderer never hides the cursor or changes terminal input modes. */
+    if (mode.live && stopping && status == EXIT_SUCCESS) {
+        if (puts("\nMonitor stopped.") == EOF || fflush(stdout))
+            status = EXIT_FAILURE;
+    }
     return status;
 }

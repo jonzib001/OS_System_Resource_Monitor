@@ -6,13 +6,13 @@
 | 2. Core resource metrics | COMPLETE | [T01–T07 metrics and live checks](tests/test_results.md#phase-2-test-evidence) |
 | 3. Process monitoring | COMPLETE | [T08–T12](tests/test_results.md#phase-3-test-evidence) |
 | 4. Persistent alerts | COMPLETE | [T13–T19](tests/test_results.md#phase-4-test-evidence) |
-| 5. Dashboard and integration | NOT STARTED | — |
+| 5. Dashboard and integration | COMPLETE | [Dashboard tests](tests/test_results.md#phase-5-test-evidence) |
 | 6. Testing, report, demo and submission | NOT STARTED | — |
 | 7. Optional enhancements | NOT STARTED | Requires separate approval |
 
 ## Current task
 
-Stopped for Phase 4 review. Ubuntu WSL is the confirmed development target.
+Stopped at Phase 5 for student review. Ubuntu WSL is the confirmed development target.
 No Hyper-V verification is required for this setup.
 
 ## Git baseline — 2026-12-19
@@ -219,6 +219,51 @@ git status --short --branch -uall
 git add .gitattributes .gitignore Makefile README.md OS_System_Resource_Monitor_CODEX_ROADMAP.md ROADMAP.md PROJECT_PROGRESS.md src include tests config/thresholds.conf logs/.gitkeep
 git diff --cached --stat
 git commit -m "feat: add configurable persistent alerts and event logging"
+```
+
+## Phase checkpoint — 2026-12-19
+
+**Phase 5 — Live Dashboard, Main Loop and Integration · COMPLETE**
+
+- **Goal and implementation** — Continuous terminal refresh with bars, a
+  selectable process table, uptime, visible records, alerts and logging status.
+  Implemented finite and plain output, no-color mode and clean signal shutdown.
+- **Files** — Added include/dashboard.h, src/dashboard.c, tests/test_dashboard.c,
+  tests/test_integration.py, docs/architecture.md and docs/flowchart.md.
+  Updated .gitattributes, Makefile, include/config.h, src/config.c, src/main.c,
+  tests/test_config.c, README.md, tests/test_results.md and this tracker.
+- **OS concepts** — Blocking waits, signal masks, async-signal safety, terminal
+  detection, output buffering, process snapshot ownership and resource cleanup.
+- **How it works** — main takes baselines, waits, reads real samples, calculates
+  rates, ranks processes, evaluates transitions and renders the same sample.
+  A stop flag ends the loop. The final snapshot is released in normal code.
+- **Decisions** — Replaced the ten-update default with continuous monitoring.
+  Sorting is selected at startup. pselect allows a timed wait with an atomic
+  signal-mask change. Sampling includes processing overhead. Python 3 is used
+  only by the separate terminal test harness. The application remains C11.
+- **Reproduce** — In Ubuntu WSL from the project root run
+  `make clean && make && make test && make integration` and
+  `./resource_monitor`. Press Ctrl+C after several frames. See the
+  [test record](tests/test_results.md#phase-5-test-evidence) for commands.
+- **Actual results** — Eight C suites and the integration target passed.
+  Reproduced an interrupted output failure, added SA_RESTART and frame buffering,
+  then passed ten SIGINT and two SIGTERM checks. Sanitized run completed cleanly.
+  Separately approved live CPU test on four CPUs, one worker for 15 s with
+  temporary 10% warning, showed 24.81% warning and 6.47% recovery. Two log entries.
+- **Pending and limitations** — No required Phase 5 checks pending. PTY output
+  verified in WSL. Large tables may scroll. The live worker test preceded the
+  shutdown fix. Fixtures and the integrated RAM logging test were rerun after it.
+- **Git** — Started clean at 0312331 on main tracking origin/main. This
+  checkpoint includes the dashboard, shutdown handling, tests and diagrams.
+- **Viva** — Explain why the process can sleep without missing Ctrl+C, why
+  signal handlers only set a flag, and why changing the visible sort leaves
+  event attribution unchanged.
+- **Next** — Phase 6 requires approval before the final audit, report and demo.
+  Confirm team and instructor details, scope, dates and repository access.
+
+```bash
+git log -1 --oneline --grep="feat: integrate live dashboard and graceful shutdown"
+git status --short --branch
 ```
 
 ## Student and instructor confirmations

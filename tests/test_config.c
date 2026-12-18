@@ -22,6 +22,17 @@ int main(void)
     assert(mkdtemp(dir) && chdir(dir) == 0);
     assert(load_config(1, args, &cfg, error, sizeof error) == CONFIG_OK);
     assert(cfg.interval == 1 && cfg.persistence == 5 && cfg.top_count == 5);
+    assert(!cfg.samples && !cfg.sort_memory && !cfg.plain && !cfg.no_color);
+    char *opts[] = {"monitor", "--plain", "--sort", "memory", "--no-color", "--samples", "3"};
+    assert(load_config(7, opts, &cfg, error, sizeof error) == CONFIG_OK);
+    assert(cfg.plain && cfg.no_color && cfg.sort_memory && cfg.samples == 3);
+    assert(load_config(3, opts, &cfg, error, sizeof error) == CONFIG_ERROR);
+    opts[3] = "rss";
+    assert(load_config(4, opts, &cfg, error, sizeof error) == CONFIG_ERROR);
+    opts[3] = "cpu";
+    assert(load_config(4, opts, &cfg, error, sizeof error) == CONFIG_OK && !cfg.sort_memory);
+    opts[4] = "--plain";
+    assert(load_config(5, opts, &cfg, error, sizeof error) == CONFIG_ERROR);
     assert(cfg.limits[CPU].warning == 80 && cfg.limits[RAM].critical == 95);
     assert(cfg.limits[DISK].warning == 85 && cfg.limits[SWAP].critical == 90);
     assert(!strcmp(cfg.log_path, "logs/alerts.log") && !strcmp(cfg.filesystem, "/"));

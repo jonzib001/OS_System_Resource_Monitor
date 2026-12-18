@@ -10,6 +10,7 @@ enum { MAX_TOP = 50, PATH_CAP = 512 };
 typedef struct {
     Limits limits[RESOURCE_COUNT];
     unsigned interval, persistence, top_count, samples;
+    bool plain, no_color, sort_memory;
     char filesystem[PATH_CAP], log_path[PATH_CAP];
 } Config;
 

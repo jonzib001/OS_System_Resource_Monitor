@@ -319,3 +319,123 @@ make -s test
 ./resource_monitor --samples 1
 git status --short --branch
 ```
+
+# Phase 5 test evidence
+
+2026-12-19 · Ubuntu 24.04 WSL 2 · ordinary user (UID 1000) · four logical
+CPUs · local Phase 5 changes based on 0312331. No root access needed.
+
+## Live dashboard and recovery
+
+The separate approved workload ran with one CPU worker for 15 seconds.
+Two baseline updates both measured 0.00% aggregate CPU. A temporary file
+changed cpu_warning to 10% and selected a fresh temporary log. Critical
+remained 95% and persistence remained five valid samples. The normal
+configuration and project log were untouched.
+
+| Sample | Measurement | Dashboard observation |
+|---|---|---|
+| 1–3 | 0.25%, 0.75%, 0.25% | No active alerts |
+| 4–7 | 22.92%, 25.00%, 24.43%, 24.62% | High counts 1/5 through 4/5 |
+| 8 | 24.81% | Yellow NORMAL → WARNING, stress-ng-cpu at 101.85% on the per-CPU scale |
+| 9–18 | Sustained high CPU | WARNING remained visible |
+| 19 | 6.47% | WARNING → NORMAL and two saved events |
+
+The PTY capture contained 22 memory-sorted frames and exactly one of each
+transition. The CPU contributor was independent of the selected table.
+Log times were 02:14:20 and 02:14:31 PKT. The temporary log contained
+exactly two lines. The worker exited successfully after 15.00 seconds.
+The temporary output, config and log were removed after assertions passed.
+The following reproduces that separate test on an approved development
+machine with stress-ng and script installed. It is excluded from both Make tests.
+
+```bash
+set -eo pipefail
+date -Is
+nproc
+command -v script
+./resource_monitor --samples 2 --plain | grep "^ CPU "
+d=$(mktemp -d)
+printf "cpu_warning=10\nlog_path=%s/events.log\n" "$d" > "$d/demo.conf"
+export TERM=xterm-256color
+unset NO_COLOR
+script -qec "./resource_monitor --sort memory --config $d/demo.conf --samples 22" /dev/null | grep -aE "Sample | CPU   |TOP [0-9]+ BY |Saved:" > "$d/summary" &
+monitor=$!
+sleep 3
+stress-ng --cpu 1 --timeout 15s
+wait "$monitor"
+grep -aE "CPU |Saved: 2" "$d/summary" | head -n 55
+grep -ac "BY MEMORY" "$d/summary"
+cat "$d/events.log"
+test "$(grep -ac "NORMAL -> WARNING" "$d/summary")" = 1
+test "$(grep -ac "WARNING -> NORMAL" "$d/summary")" = 1
+test "$(grep -ac "BY MEMORY" "$d/summary")" = 22
+test "$(wc -l < "$d/events.log")" = 2
+grep -q "stress-ng-cpu" "$d/events.log"
+rm "$d/summary" "$d/demo.conf" "$d/events.log"
+rmdir "$d"
+echo live-dashboard-passed
+```
+
+## Shutdown regression
+
+The first integration run passed. A second run failed on Ctrl+C during
+the third frame. An instrumented repeat interrupting memory-sorted output
+confirmed exit 1 with “standard output: Interrupted system call”. The
+first attempted sanitizer run did not start because that integration check
+failed. The fix uses SA_RESTART and a live frame buffer. The terminal
+tests now also interrupt three first frames and both SIGINT and SIGTERM
+during a 60-second interval.
+
+## Final verification after the fix
+
+| ID | Check | Expected | Actual outcome | Status |
+|---|---|---|---|---|
+| Build | Clean GCC C11 build and make test | No warnings or regressions | All eight C programs passed. Dashboard fixture covered disabled swap, missing readings, recovery, unverified alert, empty scan, name truncation and bar endpoints | PASS |
+| T20 | Live PTY, plain, no-color and dumb terminal | Repaint only a capable terminal. Keep status clear without color | Three redraws and balanced color resets. No-color retained clearing. Plain, dumb terminal, pipe and temporary file had no ESC bytes | PASS |
+| T20 | Real alert and failure displays | Warning, recovery and visible log error | Controlled run above produced two transitions. Separate temporary RAM config kept warning and log error visible on both frames. Invalid disk path showed N/A | PASS |
+| T21 | Help, counts, interval, sorting | Correct counts, descending values, configured timing | Help exited successfully. Three CPU updates took 3.05 s and three memory updates 3.08 s. Two updates at 2 s took 4.01 s. Explicit config plus memory sort succeeded | PASS |
+| T21 | Invalid inputs | Diagnostic and nonzero exit | All seven cases returned 1, including nonexistent config, interval 0, negative count, unsupported sort, unknown option, missing value and repeated flag | PASS |
+| T22 | Signal handling | Prompt status 0, unchanged terminal settings | Two terminal test passes. Ten SIGINT exits in 1.0–90.4 ms. Two SIGTERM exits in 1.0–1.3 ms. Includes both signals during a 60 s wait | PASS |
+| T23 | Short CPU observation via wait4 | Blocking wait, low CPU time | Default three-frame runs used 0.0082 CPU seconds over 3.02 s and 0.0069 over 3.10 s. These short observations are machine-specific | PASS |
+| Output | Redirect to /dev/full | Error reported, exit 1 | Simulated output failure returned 1 | PASS |
+| Memory | ASan and UBSan with leak detection | Three completed memory-sorted samples | Exit 0 without sanitizer diagnostics | PASS |
+
+The Python 3 standard-library harness runs the compiled C binary in a private
+temporary working directory. It sends byte 0x03 via the PTY master to exercise
+terminal-generated SIGINT. It checks terminal input settings before and after,
+measures child CPU time and verifies terminal control bytes. The first clean
+build used `make clean && make && make test`. Final commands from the root
+after the shutdown fix were as follows.
+
+```bash
+set -eo pipefail
+date -Is
+make -s clean && make -s && make -s test
+make integration
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests python3 -c "import test_integration as t; t.terminal_checks()"
+./resource_monitor --config config/thresholds.conf --sort memory --samples 1 --plain | sed -n "1,11p"
+if ./resource_monitor --samples 1 --plain >/dev/full; then exit 1; else echo output-error=$?; fi
+san=$(mktemp build/dashboard-check.XXXXXX)
+gcc -Iinclude -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Wpedantic -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie src/*.c -o "$san"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$san" --sort memory --samples 3 --plain >/dev/null
+rm "$san"
+echo final-checks-passed
+```
+
+The harness invokes the following acceptance cases, capturing their output
+and exit codes. Its file-redirection check uses an anonymous temporary file.
+
+```bash
+./resource_monitor --help
+./resource_monitor --samples 3 --plain
+./resource_monitor --sort memory --samples 3 --plain
+./resource_monitor --interval 2 --samples 2 --plain
+./resource_monitor --samples 2 --plain > "$(mktemp)"
+./resource_monitor --config /path/that/does/not/exist
+./resource_monitor --interval 0
+./resource_monitor   # Ctrl+C after three updates
+```
+
+Phase 5 has no outstanding acceptance cases. Final submission validation
+and demonstration on the student's chosen terminal remain in Phase 6.

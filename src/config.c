@@ -9,14 +9,21 @@
 
 static const Config defaults = {
     .limits = {[CPU]={80,95}, [RAM]={80,95}, [DISK]={85,95}, [SWAP]={50,90}},
-    .interval = 1, .persistence = 5, .top_count = 5, .samples = 10,
+    .interval = 1, .persistence = 5, .top_count = 5,
     .filesystem = "/", .log_path = "logs/alerts.log"
 };
 
 void print_help(void)
 {
-    puts("Usage: ./resource_monitor [--config FILE] [--interval 1..3600] [--samples 1..100000] [--help]\n"
-         "Plain output. Defaults: 10 updates, 1 s interval, 5 consecutive samples, top 5.\n"
+    puts("Usage: ./resource_monitor [options]\n"
+         "  --config FILE      Load a required configuration file\n"
+         "  --interval N       Sleep 1..3600 seconds between updates (default 1)\n"
+         "  --sort cpu|memory  Rank by recent CPU (default) or resident memory\n"
+         "  --samples N        Stop after 1..100000 updates (default: until Ctrl+C)\n"
+         "  --plain            Print sequential samples without terminal controls\n"
+         "  --no-color         Keep live refresh without colored text\n"
+         "  --help             Show this help and exit\n"
+         "Defaults: top 5, 5 consecutive samples. Process CPU: 100% = one logical CPU.\n"
          "Warning/critical (%): CPU 80/95, RAM 80/95, disk 85/95, swap 50/90.\n"
          "Filesystem /, log logs/alerts.log. CLI overrides the selected file, then defaults.\n"
          "Without --config, config/thresholds.conf is optional.");
@@ -164,11 +171,23 @@ ConfigResult load_config(int argc, char **argv, Config *out, char *error, size_t
     unsigned interval = 0, samples = 0;
     if (argc == 2 && !strcmp(argv[1], "--help"))
         return CONFIG_HELP;
-    for (int i = 1; i < argc; i += 2) {
+    bool sorted = false;
+    for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
-        const char *value = argv[i+1];
+        if (!strcmp(arg, "--plain") && !cfg.plain) {
+            cfg.plain = true;
+            continue;
+        }
+        if (!strcmp(arg, "--no-color") && !cfg.no_color) {
+            cfg.no_color = true;
+            continue;
+        }
+        const char *value = i + 1 < argc ? argv[i+1] : NULL;
         bool ok = false;
-        if (value && !strcmp(arg, "--config") && !path && *value) {
+        if (value && !strcmp(arg, "--sort") && !sorted) {
+            cfg.sort_memory = !strcmp(value, "memory");
+            ok = sorted = cfg.sort_memory || !strcmp(value, "cpu");
+        } else if (value && !strcmp(arg, "--config") && !path && *value && strncmp(value, "--", 2)) {
             path = value;
             ok = true;
         } else if (value && !strcmp(arg, "--interval") && !interval) {
@@ -180,6 +199,7 @@ ConfigResult load_config(int argc, char **argv, Config *out, char *error, size_t
             snprintf(error, size, "invalid or repeated option/value: %s (see --help)", arg);
             return CONFIG_ERROR;
         }
+        ++i;
     }
     if (!read_config(path ? path : "config/thresholds.conf", !path, &cfg, error, size))
         return CONFIG_ERROR;

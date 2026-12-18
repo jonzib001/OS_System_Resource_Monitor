@@ -2,9 +2,9 @@
 
 CS311 Operating Systems · C11 · Ubuntu Linux
 
-**Phase 4.** The monitor prints ten plain-text updates by default. Each shows
-system metrics, visible PIDs, CPU and memory rankings and four alert states.
-It appends one event per state change and exits after the requested updates.
+**Phase 5.** Run `./resource_monitor` for a live dashboard. Press **Ctrl+C**
+to exit. Each update shows four resource bars, the visible process count, a
+ranked process table, active alerts and event log status.
 In WSL these are the Linux environment's readings.
 The root filesystem is the Ubuntu volume. Windows C: is mounted separately.
 
@@ -28,21 +28,49 @@ make
 make test
 ./resource_monitor --help
 ./resource_monitor
-./resource_monitor --config config/thresholds.conf --interval 2 --samples 6
 ```
 
-System summary excerpt from Ubuntu WSL on 2026-12-19. Values change between runs.
+## Dashboard controls
+
+| Command | Behavior |
+|---|---|
+| `./resource_monitor` | Live updates until Ctrl+C, sorted by CPU |
+| `./resource_monitor --sort memory` | Rank by resident memory, largest first |
+| `./resource_monitor --sort cpu --interval 2` | Rank by recent CPU, waiting two seconds between updates |
+| `./resource_monitor --no-color` | Redraw in place without colors |
+| `./resource_monitor --samples 3 --plain` | Print three updates without terminal controls, then exit |
+| `./resource_monitor --config config/thresholds.conf --samples 1` | Validate the selected file and display one update |
+
+Options can be combined. Use each once. Invalid options, invalid values and
+configuration errors return a nonzero exit status. A live terminal shows a
+warm-up message while collecting the baseline. Only subsequent updates count.
+Use a terminal around 80 columns by 24 rows or larger for the default five
+rows. Large top counts may scroll. Reduce `top_count` or use `--plain` for
+small screens. Displayed filesystem and log paths are shortened when long.
+
+Redirected stdout, pipes, `--plain` and missing, dumb or unknown TERM values
+select sequential text. With a live terminal, `--no-color` or the NO_COLOR
+environment variable disables colored text while keeping in-place refresh.
+The program leaves terminal input settings and the cursor visibility unchanged.
+The number after Saved counts successful event writes during this run.
+A LOG ERROR stays visible if an event could not be saved.
+
+Actual summary excerpt from Ubuntu WSL on 2026-12-19
 
 ```text
-System Resource Monitor with Intelligent Resource Alerts
-CPU (1 s interval)  0.5%
-RAM                 5.9%  467.0 / 7880.5 MiB used, 7413.6 MiB available
-Swap                0.0%  0.0 / 2048.0 MiB used, 2048.0 MiB free
-Filesystem /        1.01%  2.394 / 250.924 GiB used, 235.715 GiB available
-Uptime              0d 00:36:47
-Visible PIDs        31 (readable records)
-Process CPU: 100% = one logical CPU
+ SYSTEM RESOURCE MONITOR    |    CS311    |    Sample 1/1
+ Refresh: 1s   Uptime: 0d 01:08:28   Visible PIDs: 30 (readable)
+ Filesystem: /
+
+ CPU   [--------------------]   0.50%   All logical CPUs
+ RAM   [#-------------------]   6.07%   478.4 / 7880.5 MiB used
+ DISK  [--------------------]   1.02%   2.42 GiB used, 235.69 GiB avail
+ SWAP  [--------------------]   0.00%   0.0 / 2048.0 MiB used
 ```
+
+Each bar cell represents five percentage points rounded to the nearest cell.
+The numerical label keeps small changes visible. An unavailable measurement
+shows N/A. Disabled swap is labelled separately.
 
 Make asks GCC to compile [src/main.c](src/main.c) into `build/main.o`,
 then link it with the other modules into `resource_monitor`. Each `.d` file tells Make which headers
@@ -60,9 +88,9 @@ Failed or inconsistent readings show `N/A`. Each metric is checked separately.
 | Module | Source and calculation |
 |---|---|
 | [utils](src/utils.c) | Open a file, read until EOF, retry interrupted reads and close the descriptor. Reject truncated text. The limits including the final NUL are 1 MiB for stat and 64 KiB for meminfo. |
-| [cpu](src/cpu.c) | Read the aggregate line of `/proc/stat` twice around a one-second sleep. Sum changes in user, nice, system, idle, iowait, irq, softirq and steal. Usage is 100 × (total change − idle change − iowait change) / total change. Steal counts as busy. Guest time is already included. |
+| [cpu](src/cpu.c) | Compare successive aggregate lines from `/proc/stat` across the configured interval. Sum changes in user, nice, system, idle, iowait, irq, softirq and steal. Usage is 100 × (total change − idle change − iowait change) / total change. Steal counts as busy. Guest time is already included. |
 | [memory](src/memory.c) | Find named fields in `/proc/meminfo`. Linux kB here means KiB. Used RAM = total − available, including reclaimable memory in the available estimate. Used swap = total − free. Divide used by total and multiply by 100. A zero swap total displays Disabled / N/A. |
-| [disk](src/disk.c) | `statvfs("/")` returns block counts. Multiply by f_frsize (fallback f_bsize) for bytes. Used = total − free. Usage = 100 × used / (used + available). Reserved free blocks can reduce available space. This measures capacity, not I/O speed. |
+| [disk](src/disk.c) | `statvfs()` returns block counts for the selected path (default `/`). Multiply by f_frsize (fallback f_bsize) for bytes. Used = total − free. Usage = 100 × used / (used + available). Reserved free blocks can reduce available space. This measures capacity, not I/O speed. |
 | [system_info](src/system_info.c) | `sysinfo()` supplies Linux uptime in seconds. Display days and HH:MM:SS. |
 
 CPU is a machine-wide percentage from 0 to 100. A missing baseline, a decreasing
@@ -70,16 +98,26 @@ counter or zero elapsed ticks makes that interval unavailable. The remaining
 resources are read just after the second CPU snapshot. Collection takes a
 little extra time. The interval is the requested sleep between updates.
 
-## Reading the two process tables
+The [main loop](src/main.c) uses `pselect()` with a timeout and no file
+descriptors to sleep. Blocking SIGINT and SIGTERM briefly before the wait
+avoids missing a stop request between the flag check and the sleep. The
+handler installed by `sigaction()` only sets a `volatile sig_atomic_t` flag.
+SA_RESTART lets interrupted terminal writes resume. The timed wait still
+wakes on a stop signal. The renderer buffers each live frame, then flushes
+stdout. The loop handles cleanup in normal code. The display and log use the same
+sample. See the [architecture](docs/architecture.md) and
+[control flow](docs/flowchart.md) diagrams.
 
-The example above shows the summary. Below it, each table lists up to five
+## Reading the process table
+
+By default the table lists up to five
 PIDs with their name, state, recent CPU percentage, resident memory (MiB)
 and share of total RAM. During idle periods several processes can tie at 0%.
 The lower PID wins ties. Unavailable readings sort last.
 
 [scan_processes](src/process.c) enumerates numeric entries with
 `opendir`, `readdir` and `closedir`. **Visible PIDs** counts successfully
-parsed records in the second scan. Hidden, inaccessible, vanished or malformed
+parsed records in the current scan. Hidden, inaccessible, vanished or malformed
 records are skipped. This count can change during a scan and excludes individual
 threads within a process. A failed directory scan displays N/A.
 
@@ -113,8 +151,8 @@ double-count some memory. Compare with `ps -eo pid,comm,stat,rss --sort=-rss | h
 whose RSS is in KiB. Linux accounting sources can differ slightly.
 
 The [snapshot](include/process.h) owns a dynamically grown array, limited to
-1,048,576 records. PID order supports binary search. Each ranking uses its
-own pointers into the same array (five by default). Each current snapshot
+1,048,576 records. PID order supports binary search. Both rankings use pointers
+into the same array. Only the leader of the other sort is needed for alerts. Each current snapshot
 becomes the next baseline. The previous array is released after calculating
 rates and the last array is released before normal exit.
 
@@ -125,7 +163,7 @@ contains the defaults. Compiled values apply first. The optional default
 file overrides them. `--config FILE` selects a required file in place of
 the default file. `--interval N` overrides the selected file in any argument
 order. `--samples N` selects 1–100000 updates after the initial baseline
-(default 10). Use `--samples 1` for a single update. A run shorter than the
+(continuous by default). Use `--samples 1` for a single update. A run shorter than the
 persistence setting cannot confirm a new alert.
 
 | Resource | Warning key | Critical key | Event context |
@@ -178,9 +216,13 @@ No log is created until a transition occurs.
 
 ### Tests and safe demonstration
 
-`make test` runs seven C test programs, including a live filesystem check,
+`make test` runs eight C test programs, including a live filesystem check,
 a short-lived child process and temporary configuration and log fixtures.
-It never starts stress-ng. For a low-impact demo in Ubuntu, use a temporary
+Run `make integration` for the separate Linux terminal tests (Python 3
+standard library, roughly 20–30 seconds). The monitor itself is entirely C.
+These targets do not start stress-ng. See [Phase 5 evidence](tests/test_results.md#phase-5-test-evidence).
+
+For a low-impact demo in Ubuntu, use a temporary
 RAM warning threshold below observed usage and keep the normal file intact.
 
 ```bash
@@ -197,8 +239,7 @@ See the
 
 ## Planned phases
 
-5. Refresh a terminal dashboard and handle Ctrl+C cleanly.
-6. Verify results and system calls, finish the report and rehearse the demo.
+Phase 6 covers final validation, system-call evidence, the report, demo and viva.
 
 Each phase ends with tests, documentation and student review before the next
 phase begins. Optional enhancements need separate approval. See the
